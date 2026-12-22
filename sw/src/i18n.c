@@ -210,6 +210,10 @@ static const struct translation de[] = {
 	 "Alle gekoppelten Handys vergessen? Sie müssen sich neu koppeln. CALL = vergessen, "
 	 "C = abbrechen."},
 	{"Pairing PIN", "Kopplungs-PIN"},
+	{"Path hash", "Pfad-Hash"},
+	{"Custom", "Eigene"},
+	{"byte", "Byte"},
+	{"bytes", "Bytes"},
 	{"Enter it on the phone.", "Am Handy eingeben."},
 	{"Paired.", "Gekoppelt."},
 	{"Pairing failed.", "Kopplung fehlgeschlagen."},

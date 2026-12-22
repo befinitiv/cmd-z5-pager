@@ -138,6 +138,8 @@ struct mc_mesh {
 
 	bool scoped;
 	uint8_t scope[16];
+	/* Bytes per repeater in the paths of our floods (1..3, MeshCore's path hash size). */
+	uint8_t path_hash_size;
 	struct mc_channel channels[MC_CHANNELS];
 
 	uint8_t seen[MC_SEEN_LEN][MC_HASH_SIZE];
@@ -160,6 +162,11 @@ void mc_mesh_init(struct mc_mesh *m, const struct mc_mesh_ops *ops, void *ctx,
 		  const uint8_t pub[32], const uint8_t prv[64]);
 void mc_mesh_set_radio(struct mc_mesh *m, uint8_t sf, uint32_t bw_hz, uint8_t cr,
 		       uint16_t preamble);
+/*
+ * Bytes each repeater adds to the path of our floods: 1 (MeshCore's
+ * default, 256 ids), 2 or 3 (repeaters from MeshCore 1.11 on).
+ */
+void mc_mesh_set_path_hash_size(struct mc_mesh *m, uint8_t size);
 /* Region scope for floods; NULL: unscoped. */
 void mc_mesh_set_scope(struct mc_mesh *m, const uint8_t key[16]);
 /* Channel slot i (0..MC_CHANNELS-1); secret NULL clears it. */

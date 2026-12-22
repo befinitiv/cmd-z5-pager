@@ -388,6 +388,20 @@ static void scope_done(const char *text)
 	mesh_mc_set_config(&c);
 }
 
+/* MeshCore menu items (mc_items). */
+enum {
+	MC_NAME,
+	MC_PRESET,
+	MC_REGION,
+	MC_PATH,
+	MC_NODE,
+	MC_ADVERT,
+	MC_BLUETOOTH,
+	MC_PHONES,
+	MC_CHANNELS,
+	MC_PROTOCOL,
+};
+
 static void mc_action(struct ui_menu *m, int idx)
 {
 	struct mesh_mc_config c;
@@ -397,34 +411,38 @@ static void mc_action(struct ui_menu *m, int idx)
 	mesh_mc_get_config(&c);
 	mesh_get_config(&mc);
 	switch (idx) {
-	case 0:
+	case MC_NAME:
 		compose_open_edit("Name", mc.long_name, sizeof(mc.long_name) - 1, name_done);
 		return;
-	case 1:
-		c.preset = (c.preset + 1) % mesh_mc_presets();
+	case MC_PRESET:
+		c.preset = mesh_mc_preset_next(c.preset);
 		mesh_mc_set_config(&c);
 		break;
-	case 2:
+	case MC_REGION:
 		compose_open_edit("Region", c.scope, sizeof(c.scope) - 1, scope_done);
 		return;
-	case 4:
+	case MC_PATH:
+		c.path_bytes = mesh_mc_path_bytes(&c) % 3 + 1;
+		mesh_mc_set_config(&c);
+		break;
+	case MC_ADVERT:
 		mesh_send_advert();
 		ui_toast("Advert", "Sent to the mesh.", NULL, NULL);
 		return;
-	case 5:
+	case MC_BLUETOOTH:
 		if (!ble_available()) {
 			ui_toast("Bluetooth", "Not available.", NULL, NULL);
 			return;
 		}
 		ble_set_enabled(!ble_enabled());
 		break;
-	case 6:
+	case MC_PHONES:
 		ui_confirm("Paired phones",
 			   "Forget all paired phones? They must pair again. CALL = forget, "
 			   "C = cancel.",
 			   ble_forget);
 		return;
-	case 8:
+	case MC_PROTOCOL:
 		protocol_action();
 		return;
 	default:
@@ -437,28 +455,33 @@ static const char *mc_value(struct ui_menu *m, int idx, char *buf, size_t len)
 {
 	struct mesh_mc_config c;
 	struct mesh_config mc;
+	int n;
 
 	ARG_UNUSED(m);
 	mesh_mc_get_config(&c);
 	switch (idx) {
-	case 0:
+	case MC_NAME:
 		mesh_get_config(&mc);
 		snprintf(buf, len, "%s", mc.long_name);
 		return buf;
-	case 1:
-		return mesh_mc_preset_name(c.preset);
-	case 2:
+	case MC_PRESET:
+		return tr(mesh_mc_preset_name(c.preset)); /* "Custom": from the app */
+	case MC_REGION:
 		snprintf(buf, len, "%s", c.scope[0] ? c.scope : "-");
 		return buf;
-	case 3:
+	case MC_PATH:
+		n = mesh_mc_path_bytes(&c);
+		snprintf(buf, len, "%d %s", n, tr(n == 1 ? "byte" : "bytes"));
+		return buf;
+	case MC_NODE:
 		snprintf(buf, len, "%08x", mesh_my_num());
 		return buf;
-	case 5:
+	case MC_BLUETOOTH:
 		if (!ble_available()) {
 			return "-";
 		}
 		return tr(ble_connected() ? "app" : ble_enabled() ? "on" : "off");
-	case 8:
+	case MC_PROTOCOL:
 		return protocol_name();
 	default:
 		return NULL;
@@ -466,15 +489,16 @@ static const char *mc_value(struct ui_menu *m, int idx, char *buf, size_t len)
 }
 
 static const struct ui_menu_item mc_items[] = {
-	{"Name", NULL, mc_action},
-	{"Preset", NULL, mc_action},
-	{"Region", NULL, mc_action},
-	{"Node", NULL, mc_action},
-	{"Send advert", NULL, mc_action},
-	{"Bluetooth", NULL, mc_action},
-	{"Paired phones", NULL, mc_action},
-	{"Channels", &channels_menu.screen, NULL},
-	{"Protocol", NULL, mc_action},
+	[MC_NAME] = {"Name", NULL, mc_action},
+	[MC_PRESET] = {"Preset", NULL, mc_action},
+	[MC_REGION] = {"Region", NULL, mc_action},
+	[MC_PATH] = {"Path hash", NULL, mc_action},
+	[MC_NODE] = {"Node", NULL, mc_action},
+	[MC_ADVERT] = {"Send advert", NULL, mc_action},
+	[MC_BLUETOOTH] = {"Bluetooth", NULL, mc_action},
+	[MC_PHONES] = {"Paired phones", NULL, mc_action},
+	[MC_CHANNELS] = {"Channels", &channels_menu.screen, NULL},
+	[MC_PROTOCOL] = {"Protocol", NULL, mc_action},
 };
 
 /* The items of the protocol in use. */

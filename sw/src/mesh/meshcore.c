@@ -64,7 +64,13 @@ static const struct {
 	{"EU long", 869525000, 250000, 11, 5},
 	{"EU medium", 869525000, 250000, 10, 5},
 	{"US narrow", 910525000, 62500, 7, 5},
+	/* Appended: the stored numbers of the others stay. */
+	{"EU narrow SF7", 869618000, 62500, 7, 5},
 };
+
+/* The menu's order of the presets. */
+static const uint8_t preset_order[] = {0, 4, 1, 2, 3};
+BUILD_ASSERT(ARRAY_SIZE(preset_order) == ARRAY_SIZE(presets));
 
 enum evt_type {
 	EVT_RX,
@@ -306,7 +312,11 @@ static bool load_contact(const struct stored_contact *sc, int slot)
 
 static int mc_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
 {
-	if (strcmp(name, "cfg") == 0 && len == sizeof(cfg)) {
+	/* Also older versions: without path_bytes (0: the default), without custom settings. */
+	if (strcmp(name, "cfg") == 0 &&
+	    (len == sizeof(cfg) || len == offsetof(struct mesh_mc_config, path_bytes) ||
+	     len == offsetof(struct mesh_mc_config, custom_sf))) {
+		memset(&cfg, 0, sizeof(cfg));
 		if (read_cb(cb_arg, &cfg, len) != (ssize_t)len) {
 			memset(&cfg, 0, sizeof(cfg));
 			return -EIO;
@@ -752,19 +762,17 @@ static void apply_scope(void)
 static void apply(void)
 {
 	struct mesh_channel chans[MESH_CHANNELS];
-	int p = cfg.preset < ARRAY_SIZE(presets) ? cfg.preset : 0;
 	struct mesh_radio_config rc = {
-		.freq_hz = presets[p].freq_hz,
-		.bw_hz = presets[p].bw_hz,
-		.sf = presets[p].sf,
-		.cr = presets[p].cr,
 		.sync_word = SYNC_WORD,
-		/* As MeshCore: a longer preamble at low spreading factors. */
-		.preamble = presets[p].sf <= 8 ? 32 : 16,
 		.power_dbm = POWER_DBM,
 	};
 
+	mesh_mc_radio(&cfg, &rc.freq_hz, &rc.bw_hz, &rc.sf, &rc.cr);
+	/* As MeshCore: a longer preamble at low spreading factors. */
+	rc.preamble = rc.sf <= 8 ? 32 : 16;
+
 	mc_mesh_set_radio(&mesh, rc.sf, rc.bw_hz, rc.cr, rc.preamble);
+	mc_mesh_set_path_hash_size(&mesh, mesh_mc_path_bytes(&cfg));
 	apply_scope();
 	mesh_channels_get(chans);
 	mc_mesh_set_channel(&mesh, 0, mc_public_secret);
@@ -1015,9 +1023,7 @@ int meshcore_start(const struct device *dev)
 		return -EIO;
 	}
 	started = true;
-	LOG_INF("MeshCore node %08x on %s%s%s", my_num, presets[cfg.preset < ARRAY_SIZE(presets)
-								    ? cfg.preset
-								    : 0].name,
+	LOG_INF("MeshCore node %08x on %s%s%s", my_num, mesh_mc_preset_name(cfg.preset),
 		cfg.scope[0] ? ", region " : "", cfg.scope);
 	k_thread_create(&mc_tid, mc_stack, K_THREAD_STACK_SIZEOF(mc_stack), mc_thread, NULL, NULL,
 			NULL, K_PRIO_PREEMPT(6), 0, K_NO_WAIT);
@@ -1136,6 +1142,11 @@ bool meshcore_preset(int i, uint32_t *freq_hz, uint32_t *bw_hz, uint8_t *sf, uin
 	return true;
 }
 
+int mesh_mc_path_bytes(const struct mesh_mc_config *c)
+{
+	return c->path_bytes >= 1 && c->path_bytes <= 3 ? c->path_bytes : MESH_MC_PATH_BYTES;
+}
+
 int mesh_mc_presets(void)
 {
 	return ARRAY_SIZE(presets);
@@ -1143,7 +1154,48 @@ int mesh_mc_presets(void)
 
 const char *mesh_mc_preset_name(int i)
 {
+	if (i == MESH_MC_PRESET_CUSTOM) {
+		return "Custom";
+	}
 	return i >= 0 && i < (int)ARRAY_SIZE(presets) ? presets[i].name : "?";
+}
+
+int mesh_mc_preset_next(int i)
+{
+	for (size_t k = 0; k < ARRAY_SIZE(preset_order); k++) {
+		if (preset_order[k] == i) {
+			return preset_order[(k + 1) % ARRAY_SIZE(preset_order)];
+		}
+	}
+	return preset_order[0];
+}
+
+bool mesh_mc_radio_valid(uint32_t freq_hz, uint32_t bw_hz, uint8_t sf, uint8_t cr)
+{
+	static const uint32_t bws[] = {7810, 10420, 15630, 20830, 31250,
+				       41670, 62500, 125000, 250000, 500000};
+	bool bw_ok = false;
+
+	for (size_t i = 0; i < ARRAY_SIZE(bws); i++) {
+		bw_ok |= bw_hz + 100 >= bws[i] && bw_hz <= bws[i] + 100;
+	}
+	return bw_ok && sf >= 5 && sf <= 12 && cr >= 5 && cr <= 8 &&
+	       ((freq_hz >= 863000000 && freq_hz <= 870000000) ||
+		(freq_hz >= 902000000 && freq_hz <= 928000000));
+}
+
+void mesh_mc_radio(const struct mesh_mc_config *c, uint32_t *freq_hz, uint32_t *bw_hz,
+		   uint8_t *sf, uint8_t *cr)
+{
+	if (c->preset == MESH_MC_PRESET_CUSTOM &&
+	    mesh_mc_radio_valid(c->custom_freq_hz, c->custom_bw_hz, c->custom_sf, c->custom_cr)) {
+		*freq_hz = c->custom_freq_hz;
+		*bw_hz = c->custom_bw_hz;
+		*sf = c->custom_sf;
+		*cr = c->custom_cr;
+		return;
+	}
+	meshcore_preset(c->preset, freq_hz, bw_hz, sf, cr);
 }
 
 void mesh_mc_get_config(struct mesh_mc_config *c)

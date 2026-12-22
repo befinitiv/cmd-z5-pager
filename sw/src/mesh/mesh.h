@@ -103,7 +103,28 @@ struct mesh_mc_config {
 	uint8_t preset; /* mesh_mc_preset_name() */
 	/* Region for floods ("de-sh"; "": none). Repeaters with regions drop others. */
 	char scope[16];
+	/*
+	 * Bytes per repeater in the paths of our floods: 1, 2 or 3 (0, from older
+	 * versions: MESH_MC_PATH_BYTES). One byte names a repeater ambiguously
+	 * where there are many; repeaters handle 2 and 3 from MeshCore 1.11 on.
+	 */
+	uint8_t path_bytes;
+	/* preset MESH_MC_PRESET_CUSTOM: these radio settings (set from the app). */
+	uint8_t custom_sf, custom_cr;
+	uint32_t custom_freq_hz, custom_bw_hz;
 };
+
+#define MESH_MC_PATH_BYTES 2 /* the default */
+#define MESH_MC_PRESET_CUSTOM 0xff
+/* The radio settings in use: the preset's, or the custom ones (if valid, else preset 0). */
+void mesh_mc_radio(const struct mesh_mc_config *c, uint32_t *freq_hz, uint32_t *bw_hz,
+		   uint8_t *sf, uint8_t *cr);
+/* Settings the device can use: 863-870 or 902-928 MHz, a LoRa bandwidth, SF5-12, CR 4/5-4/8. */
+bool mesh_mc_radio_valid(uint32_t freq_hz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
+/* The preset after i in the menu's order (custom settings: the first). */
+int mesh_mc_preset_next(int i);
+/* The path hash size in use (1..3). */
+int mesh_mc_path_bytes(const struct mesh_mc_config *c);
 
 void mesh_mc_get_config(struct mesh_mc_config *c);
 void mesh_mc_set_config(const struct mesh_mc_config *c);

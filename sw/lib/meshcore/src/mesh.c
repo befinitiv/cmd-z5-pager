@@ -51,6 +51,12 @@ void mc_mesh_init(struct mc_mesh *m, const struct mc_mesh_ops *ops, void *ctx,
 	m->bw_hz = 62500;
 	m->cr = 5;
 	m->preamble = 32;
+	m->path_hash_size = 1;
+}
+
+void mc_mesh_set_path_hash_size(struct mc_mesh *m, uint8_t size)
+{
+	m->path_hash_size = size >= 1 && size <= 3 ? size : 1;
 }
 
 void mc_mesh_set_radio(struct mc_mesh *m, uint8_t sf, uint32_t bw_hz, uint8_t cr,
@@ -145,7 +151,8 @@ static bool send_flood(struct mc_mesh *m, struct mc_packet *p, uint32_t delay, u
 	} else {
 		p->header |= MC_ROUTE_FLOOD;
 	}
-	p->path_len = 0;
+	/* No hops yet, and the size of the hash each repeater adds. */
+	p->path_len = (m->path_hash_size - 1) << 6;
 	mc_packet_hash(p, hash ? hash : h);
 	mark_seen(m, hash ? hash : h); /* not taken for new when repeated back */
 	return queue(m, p, delay, id);

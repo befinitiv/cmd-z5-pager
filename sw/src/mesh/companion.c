@@ -736,6 +736,7 @@ static void send_trace(const uint8_t *f, size_t len)
 static void device_info(void)
 {
 	uint8_t f[82] = {RESP_DEVICE_INFO, VER_CODE, MT_MAX_NODES / 2, MESH_CHANNELS};
+	struct mesh_mc_config mcc;
 
 	/* BLE PIN 0: a random one, shown on the display when pairing. */
 	put32(f + 4, 0);
@@ -743,7 +744,8 @@ static void device_info(void)
 	snprintf((char *)f + 20, 40, "CMD-Z5");
 	snprintf((char *)f + 60, 20, "CMD-Z5 %s", APP_VERSION);
 	f[80] = 0; /* no repeating */
-	f[81] = 0; /* 1-byte path hashes */
+	mesh_mc_get_config(&mcc);
+	f[81] = mesh_mc_path_bytes(&mcc) - 1; /* path hash mode */
 	out(f, sizeof(f));
 }
 
@@ -761,7 +763,7 @@ static void self_info(void)
 	mesh_mc_get_config(&mcc);
 	mesh_get_config(&mc);
 	gps_get_config(&gc);
-	meshcore_preset(mcc.preset, &freq_hz, &bw_hz, &sf, &cr);
+	mesh_mc_radio(&mcc, &freq_hz, &bw_hz, &sf, &cr);
 	f[i++] = RESP_SELF_INFO;
 	f[i++] = MC_ADV_CHAT;
 	f[i++] = TX_POWER_DBM;
@@ -976,21 +978,34 @@ static void set_radio(const uint8_t *f, size_t len)
 		err(ERR_ILLEGAL_ARG); /* no repeating */
 		return;
 	}
-	/* The device has MeshCore's presets only. */
+	mesh_mc_get_config(&c);
+	/* A preset if the settings are one, else custom settings. */
 	for (int i = 0; i < mesh_mc_presets(); i++) {
 		uint32_t pf, pb;
 		uint8_t sf, cr;
 
 		meshcore_preset(i, &pf, &pb, &sf, &cr);
-		if (pf / 1000 == freq_khz && pb == bw_hz && sf == f[9] && cr == f[10]) {
-			mesh_mc_get_config(&c);
+		/* 1 kHz either way: apps round 869.618 MHz down to 869617 kHz. */
+		if (pf / 1000 + 1 >= freq_khz && pf / 1000 <= freq_khz + 1 && pb == bw_hz &&
+		    sf == f[9] && cr == f[10]) {
 			c.preset = i;
 			mesh_mc_set_config(&c);
 			ok();
 			return;
 		}
 	}
-	err(ERR_ILLEGAL_ARG);
+	if (freq_khz > UINT32_MAX / 1000 ||
+	    !mesh_mc_radio_valid(freq_khz * 1000, bw_hz, f[9], f[10])) {
+		err(ERR_ILLEGAL_ARG);
+		return;
+	}
+	c.preset = MESH_MC_PRESET_CUSTOM;
+	c.custom_freq_hz = freq_khz * 1000;
+	c.custom_bw_hz = bw_hz;
+	c.custom_sf = f[9];
+	c.custom_cr = f[10];
+	mesh_mc_set_config(&c);
+	ok();
 }
 
 static void set_latlon(const uint8_t *f)
@@ -1512,13 +1527,20 @@ void companion_command(const uint8_t *f, size_t len)
 		r[0] = RESP_ALLOWED_REPEAT_FREQ; /* none: the device does not repeat */
 		out(r, 1);
 		return;
-	case CMD_SET_PATH_HASH_MODE:
-		if (len >= 3 && f[1] == 0 && f[2] == 0) {
-			ok();
-		} else {
+	case CMD_SET_PATH_HASH_MODE: {
+		struct mesh_mc_config c;
+
+		/* Mode 0..2: 1..3 bytes per repeater (3 is reserved in MeshCore). */
+		if (len < 3 || f[1] != 0 || f[2] > 2) {
 			err(ERR_ILLEGAL_ARG);
+			return;
 		}
+		mesh_mc_get_config(&c);
+		c.path_bytes = f[2] + 1;
+		mesh_mc_set_config(&c);
+		ok();
 		return;
+	}
 	case CMD_SET_DEFAULT_FLOOD_SCOPE:
 		set_default_scope(f, len);
 		return;

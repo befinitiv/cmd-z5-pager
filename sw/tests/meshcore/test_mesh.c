@@ -11,6 +11,9 @@
 #include "test.h"
 
 #define R_HASH 0x7e
+/* The repeater's id in paths of each hash size (its key's first bytes). */
+static const uint8_t r_id[3] = {R_HASH, 0x51, 0xa3};
+static int r_sizes[4]; /* floods it repeated, by hash size */
 
 struct sim_node {
 	struct mc_mesh m;
@@ -97,10 +100,17 @@ static void repeater(const uint8_t *frame, size_t len)
 				return;
 			}
 		}
-		p.path[mc_path_count(p.path_len)] = R_HASH;
+		int size = mc_path_hash_size(p.path_len);
+
+		/* Its id in the packet's hash size, after the others. */
+		memcpy(p.path + mc_path_bytes(p.path_len), r_id, size);
 		p.path_len++;
-	} else if (mc_path_count(p.path_len) > 0 && p.path[0] == R_HASH) {
-		memmove(p.path, p.path + 1, mc_path_count(p.path_len) - 1);
+		r_sizes[size]++;
+	} else if (mc_path_count(p.path_len) > 0 &&
+		   memcmp(p.path, r_id, mc_path_hash_size(p.path_len)) == 0) {
+		int size = mc_path_hash_size(p.path_len);
+
+		memmove(p.path, p.path + size, mc_path_bytes(p.path_len) - size);
 		p.path_len--;
 	} else {
 		return;
@@ -348,7 +358,7 @@ static void test_requests(void)
 
 	/* The answer to a flooded request: in a PATH, with the path back. */
 	plain[0] = 1;
-	plain[1] = R_HASH;
+	plain[1] = r_id[0];
 	plain[2] = MC_PT_RESPONSE;
 	memcpy(plain + 3, data, 7);
 	n = datagram_frame(MC_PT_PATH, 1, 0, plain, 10, MC_ROUTE_FLOOD, r_path, 1, frame);
@@ -403,6 +413,42 @@ static void test_requests(void)
 		CHECK(a->traces == 1 && a->trace_tag == 0xabcd0001 && a->trace_hlen == 2 &&
 		      a->trace_nsnr == 2 && a->trace_snrs[0] == 24 && a->trace_snrs[1] == -8,
 		      "trace result");
+	}
+}
+
+/* 2- and 3-byte path hashes: floods carry them, the route learned from them works. */
+static void test_path_hash_sizes(void)
+{
+	for (uint8_t size = 2; size <= 3; size++) {
+		struct sim_node *a, *b;
+		struct mc_contact to;
+		uint32_t id;
+		int before;
+
+		setup();
+		a = &nodes[0];
+		b = &nodes[1];
+		mc_mesh_set_path_hash_size(&a->m, size);
+		mc_mesh_set_path_hash_size(&b->m, size);
+		before = r_sizes[size];
+		advert(0, "Alice");
+		advert(1, "Bob");
+		CHECK(r_sizes[size] > before, "%u-byte floods repeated", size);
+		CHECK(b->knows_peer && b->hops == 1, "%u-byte: advert over one hop", size);
+		sim_find_peers(a, b->pub[0], &to, 1);
+		id = mc_mesh_send_text(&a->m, &to, 1780002000 + size, "lang");
+		run(5000);
+		CHECK(a->status_id == id && a->status == MC_TX_ACKED, "%u-byte: flooded DM acked", size);
+		CHECK(a->path_len != MC_PATH_UNKNOWN && mc_path_hash_size(a->path_len) == size &&
+		      mc_path_count(a->path_len) == 1 && memcmp(a->path, r_id, size) == 0,
+		      "%u-byte: route to B is R's %u-byte id", size, size);
+		/* Along the learned route. */
+		sim_find_peers(a, b->pub[0], &to, 1);
+		b->texts = 0;
+		id = mc_mesh_send_text(&a->m, &to, 1780002100 + size, "direkt");
+		run(5000);
+		CHECK(b->texts == 1 && a->status_id == id && a->status == MC_TX_ACKED,
+		      "%u-byte: direct DM along the route", size);
 	}
 }
 
@@ -516,4 +562,5 @@ void test_mesh(void)
 	}
 
 	test_requests();
+	test_path_hash_sizes();
 }
